@@ -116,3 +116,50 @@ def test_pending_approval_cannot_be_applied(setup_dashboard):
 
     assert response.status_code == 409
     assert not (project / "main.py").exists()
+
+
+def test_submit_workflow_runs_pipeline_and_returns_proposals(tmp_path):
+    projects_root = tmp_path / "projects"
+    (projects_root / "demo").mkdir(parents=True)
+    store = ApprovalStore(tmp_path / "approvals.db")
+
+    class FakeWorkflow:
+        def invoke(self, state):
+            return {
+                **state,
+                "status": "awaiting_approval",
+                "tasks": [{"task_id": "T1"}],
+                "execution_results": [{"task_id": "T1", "status": "completed"}],
+                "approval_ids": ["approval-1"],
+                "events": ["Created approval request."],
+            }
+
+    app = create_app(
+        store,
+        lambda project_id: ProjectWorkspace(projects_root, project_id),
+        FakeWorkflow(),
+    )
+
+    response = TestClient(app).post(
+        "/workflows",
+        json={"project_id": "demo", "task_request": "Add a feature."},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "awaiting_approval"
+    assert payload["tasks"] == [{"task_id": "T1"}]
+    assert payload["approval_ids"] == ["approval-1"]
+    assert payload["workflow_id"]
+
+
+def test_submit_workflow_requires_configured_workflow(setup_dashboard):
+    _, store, _, _ = setup_dashboard
+    app = create_app(store, lambda project_id: None)
+
+    response = TestClient(app).post(
+        "/workflows",
+        json={"project_id": "demo", "task_request": "Add a feature."},
+    )
+
+    assert response.status_code == 503
