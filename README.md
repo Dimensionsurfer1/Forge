@@ -9,15 +9,17 @@ Forge is a local AI software engineering platform. Its current backend can plan 
 - Workspace path validation and all-change preflight checks before applying a proposal batch.
 - LangGraph workflow that asks the Planner for a validated task plan, batches dependencies, runs specialist handlers concurrently within the configured limit, and queues successful file proposals.
 - React dashboard approval queue with file-by-file content review, approve/reject actions, and confirmed apply action.
-- `POST /workflows` to run the configured pipeline for a managed project and return its plan, execution results, events, and approval IDs.
+- `POST /workflows` to queue the configured pipeline for a managed project; `GET /workflows/{workflow_id}` returns its current status and results, and `GET /workflows` lists recent runs.
+- Git-backed workflow runs use a dedicated `forge/workflow-<id>` branch and isolated worktree; specialists read and validate proposals against that checkout.
+- Dashboard task form polls workflow status and displays task results, events, errors, and approvals.
 
-Workflow execution currently runs synchronously in the request. Workflow history, background execution, retry/recovery, live status, Git worktrees, and automated merge/integration are not implemented yet. Dashboard agent and workflow metrics remain prototype values.
+Workflow runs and results persist in SQLite, and active runs are processed by a bounded in-process worker pool. Worktrees are retained for inspection; approved proposals still apply through the existing approval service to the managed project checkout. Automatic resumption, retries, multi-process worker coordination, commits from the worktree, automated merge/integration, and cleanup controls are not implemented yet. Dashboard agent metrics remain prototype values.
 
 ## Setup
 
 Requirements: Python 3.14+, `uv`, Node.js, and npm.
 
-1. Copy `.env.example` to `.env` and set `FORGE_PROJECTS_ROOT` to a directory containing managed project folders. Keep `.env` local; it is ignored by Git.
+1. Copy `.env.example` to `.env` and set `FORGE_PROJECTS_ROOT` to a directory containing managed Git project folders. Keep `.env` local; it is ignored by Git. Worktree data defaults to `runtime/worktrees` and can be changed with `storage.worktrees` in `config/forge.yaml`.
 2. Configure models and agents in `config/models.yaml` and `config/agents.yaml`. Add provider credentials to `.env` only.
 3. Install backend dependencies with `uv sync`.
 4. Start the API with `uv run forge-dashboard` (default: `http://127.0.0.1:8000`).

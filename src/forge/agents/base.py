@@ -123,10 +123,7 @@ class SpecialistAgent:
                     "Task must identify its project."
                 )
 
-            workspace = ProjectWorkspace(
-                projects_root=self.projects_root,
-                project_id=project_id,
-            )
+            workspace = self._workspace_for_task(project_id, task)
 
             workspace_context = self._get_workspace_context(
                 workspace
@@ -212,10 +209,7 @@ class SpecialistAgent:
         # Validate every proposed operation.
         # No files are written here.
         if self.projects_root is not None:
-            workspace = ProjectWorkspace(
-                projects_root=self.projects_root,
-                project_id=project_id,
-            )
+            workspace = self._workspace_for_task(project_id, task)
 
             for change in proposed_changes:
                 path = change["path"]
@@ -246,3 +240,15 @@ class SpecialistAgent:
             "proposed_changes": proposed_changes,
             "changed_files": changed_files,
         }
+
+    def _workspace_for_task(
+        self, project_id: str, task: dict[str, Any]
+    ) -> ProjectWorkspace:
+        workspace_root = task.get("workspace_root")
+        if workspace_root is None:
+            return ProjectWorkspace(self.projects_root, project_id)
+
+        root = Path(workspace_root).resolve(strict=True)
+        # The worktree path is supplied by Forge's trusted workflow runner.
+        # Resolve it as a one-project workspace so normal path protections apply.
+        return ProjectWorkspace(root.parent, root.name)

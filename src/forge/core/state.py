@@ -37,6 +37,7 @@ class WorkflowState(TypedDict):
     project_id: str
     workflow_id: str
     task_request: str
+    workspace_root: str | None
     status: Literal["pending", "running", "paused", "completed", "failed"]
     tasks: dict[str, TaskRecord]
     agent_outputs: dict[str, Any]
@@ -60,11 +61,13 @@ def create_workflow_state(
     project_id: str,
     workflow_id: str,
     task_request: str,
+    workspace_root: str | None = None,
 ) -> WorkflowState:
     return {
         "project_id": project_id,
         "workflow_id": workflow_id,
         "task_request": task_request,
+        "workspace_root": workspace_root,
         "status": "pending",
         "tasks": {},
         "agent_outputs": {},

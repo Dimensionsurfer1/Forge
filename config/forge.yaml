@@ -20,6 +20,7 @@ models:
 
 storage:
   database: runtime/database/forge.db
+  worktrees: runtime/worktrees
   logs: runtime/logs
   projects: ${FORGE_PROJECTS_ROOT}
 

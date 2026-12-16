@@ -1,5 +1,6 @@
 
 import pytest
+import time
 from fastapi.testclient import TestClient
 
 from forge.core.approvals import ApprovalStore
@@ -140,17 +141,24 @@ def test_submit_workflow_runs_pipeline_and_returns_proposals(tmp_path):
         FakeWorkflow(),
     )
 
-    response = TestClient(app).post(
+    client = TestClient(app)
+    response = client.post(
         "/workflows",
         json={"project_id": "demo", "task_request": "Add a feature."},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 202
     payload = response.json()
+    assert payload["workflow_id"]
+    for _ in range(100):
+        response = client.get(f"/workflows/{payload['workflow_id']}")
+        payload = response.json()
+        if payload["status"] not in {"queued", "running"}:
+            break
+        time.sleep(0.01)
     assert payload["status"] == "awaiting_approval"
     assert payload["tasks"] == [{"task_id": "T1"}]
     assert payload["approval_ids"] == ["approval-1"]
-    assert payload["workflow_id"]
 
 
 def test_submit_workflow_requires_configured_workflow(setup_dashboard):
@@ -163,3 +171,17 @@ def test_submit_workflow_requires_configured_workflow(setup_dashboard):
     )
 
     assert response.status_code == 503
+
+
+def test_workflow_run_can_be_listed_and_retrieved_after_app_restart(tmp_path):
+    from forge.core.workflow_runs import WorkflowRunStore
+
+    database = tmp_path / "workflows.db"
+    store = WorkflowRunStore(database)
+    created = store.create("run-1", "demo", "Implement a feature")
+    store.update("run-1", "completed", events=["Finished"])
+
+    reopened = WorkflowRunStore(database)
+    assert reopened.get("run-1").status == "completed"
+    assert reopened.get("run-1").events == ["Finished"]
+    assert reopened.list()[0].workflow_id == created.workflow_id

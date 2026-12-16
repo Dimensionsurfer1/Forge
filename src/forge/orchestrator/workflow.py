@@ -165,6 +165,7 @@ def build_workflow(
                 {
                     **task,
                     "project_id": state["project_id"],
+                    "workspace_root": state.get("workspace_root"),
                 }
                 for task in batch
             ]

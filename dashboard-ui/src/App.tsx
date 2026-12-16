@@ -9,6 +9,7 @@ interface FileChange {
 interface Approval {
   approval_id: string;
   project_id: string;
+  worktree_path?: string | null;
   task_id: string;
   agent_id: string;
   summary: string;
@@ -17,6 +18,17 @@ interface Approval {
   created_at: string;
   decided_at?: string;
   applied_at?: string;
+}
+
+interface WorkflowRun {
+  workflow_id: string;
+  project_id: string;
+  status: string;
+  tasks: { task_id?: string; description?: string; assigned_agent?: string }[];
+  execution_results: { task_id?: string; assigned_agent?: string; status?: string; error?: string }[];
+  approval_ids: string[];
+  events: string[];
+  errors: string[];
 }
 
 const API_URL = "http://127.0.0.1:8000";
@@ -37,6 +49,11 @@ function App() {
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const [projectId, setProjectId] = useState("");
+  const [taskRequest, setTaskRequest] = useState("");
+  const [workflowLoading, setWorkflowLoading] = useState(false);
+  const [workflowError, setWorkflowError] = useState("");
+  const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
 
   const loadApprovals = useCallback(async () => {
     try {
@@ -64,6 +81,28 @@ function App() {
       window.clearInterval(interval);
     };
   }, [loadApprovals]);
+
+  const activeWorkflowId = workflowRun?.workflow_id;
+  const activeWorkflowStatus = workflowRun?.status;
+
+  useEffect(() => {
+    if (!activeWorkflowId || !activeWorkflowStatus || !["queued", "running"].includes(activeWorkflowStatus)) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`${API_URL}/workflows/${activeWorkflowId}`);
+        if (!response.ok) throw new Error(await responseError(response));
+        const updated: WorkflowRun = await response.json();
+        if (!active) return;
+        setWorkflowRun(updated);
+        if (!["queued", "running"].includes(updated.status)) void loadApprovals();
+      } catch (cause) {
+        if (active) setWorkflowError(cause instanceof Error ? cause.message : "Could not refresh workflow status.");
+      }
+    };
+    const interval = window.setInterval(() => void poll(), 1200);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [activeWorkflowId, activeWorkflowStatus, loadApprovals]);
 
   async function decideApproval(decision: "approved" | "rejected") {
     if (!selectedApproval) return;
@@ -100,6 +139,27 @@ function App() {
       setActionError(cause instanceof Error ? cause.message : "Could not apply this approval.");
     } finally {
       setActionLoading(false);
+    }
+  }
+
+  async function submitWorkflow(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setWorkflowLoading(true);
+    setWorkflowError("");
+    setWorkflowRun(null);
+    try {
+      const response = await fetch(`${API_URL}/workflows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId.trim(), task_request: taskRequest.trim() }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const run: WorkflowRun = await response.json();
+      setWorkflowRun(run);
+    } catch (cause) {
+      setWorkflowError(cause instanceof Error ? cause.message : "Could not start the workflow.");
+    } finally {
+      setWorkflowLoading(false);
     }
   }
 
@@ -142,6 +202,30 @@ function App() {
           {[["Total Agents", "9"], ["Active Workflows", "0"], ["Pending Approvals", String(approvals.length)], ["Completed Tasks", "0"]].map(([label, value]) => (
             <div key={label} className="bg-[#111114] border border-white/10 rounded-xl p-5"><p className="text-sm text-slate-500">{label}</p><p className="text-3xl font-semibold text-white mt-3">{value}</p></div>
           ))}
+        </section>
+
+        <section className="bg-[#111114] border border-white/10 rounded-xl p-6 mt-8">
+          <h3 className="text-lg font-semibold text-white">Start an engineering workflow</h3>
+          <p className="text-sm text-slate-500 mt-2">Forge plans the request, assigns specialist agents, and queues proposed file changes for your review.</p>
+          <form onSubmit={(event) => void submitWorkflow(event)} className="grid gap-4 mt-5">
+            <label className="grid gap-2 text-sm text-slate-300">Managed project ID
+              <input required pattern="[a-zA-Z0-9][a-zA-Z0-9_-]*" value={projectId} onChange={(event) => setProjectId(event.target.value)} placeholder="my-project" className="rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 text-white placeholder:text-slate-600" />
+            </label>
+            <label className="grid gap-2 text-sm text-slate-300">Development request
+              <textarea required minLength={4} rows={4} value={taskRequest} onChange={(event) => setTaskRequest(event.target.value)} placeholder="Describe the feature or fix Forge should plan and implement…" className="rounded-lg border border-white/10 bg-[#09090b] px-3 py-2 text-white placeholder:text-slate-600" />
+            </label>
+            <div><button type="submit" disabled={workflowLoading || apiStatus !== "Connected"} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{workflowLoading ? "Running workflow…" : "Plan and run"}</button></div>
+          </form>
+          {workflowError && <p role="alert" className="text-sm text-red-400 mt-4">{workflowError}</p>}
+          {workflowRun && <div className="mt-5 border border-white/10 rounded-lg p-4" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium text-white">Workflow {workflowRun.status.replaceAll("_", " ")}</p><code className="text-xs text-slate-500">{workflowRun.workflow_id}</code></div>
+            <p className="text-xs text-slate-500 mt-1">Project: {workflowRun.project_id} · {workflowRun.tasks.length} planned task(s)</p>
+            {workflowRun.worktree_path && <p className="text-xs text-slate-500 mt-1">Isolated worktree: <code>{workflowRun.worktree_path}</code></p>}
+            {workflowRun.execution_results.length > 0 && <div className="space-y-2 mt-4">{workflowRun.execution_results.map((item, index) => <div key={`${item.task_id ?? "task"}-${index}`} className="flex flex-wrap justify-between gap-2 border-t border-white/5 pt-2 text-sm"><span className="text-slate-300">{item.task_id} · {item.assigned_agent}</span><span className={item.status === "completed" ? "text-emerald-400" : "text-yellow-400"}>{item.status}{item.error ? `: ${item.error}` : ""}</span></div>)}</div>}
+            {workflowRun.approval_ids.length > 0 && <p className="text-sm text-violet-300 mt-4">{workflowRun.approval_ids.length} proposal(s) added to the approval queue below.</p>}
+            {workflowRun.events.length > 0 && <ul className="text-xs text-slate-500 space-y-1 mt-4">{workflowRun.events.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>}
+            {workflowRun.errors.map((item, index) => <p key={`${item}-${index}`} className="text-sm text-red-400 mt-2">{item}</p>)}
+          </div>}
         </section>
 
         <section className="grid grid-cols-1 xl:grid-cols-3 gap-6 mt-8">
