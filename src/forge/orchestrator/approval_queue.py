@@ -47,6 +47,7 @@ def queue_proposed_changes(
             agent_id=agent_id,
             summary=summary,
             changes=changes,
+            workflow_id=state["workflow_id"],
         )
 
         approval_ids.append(request.approval_id)

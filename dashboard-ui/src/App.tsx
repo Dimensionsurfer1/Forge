@@ -9,7 +9,7 @@ interface FileChange {
 interface Approval {
   approval_id: string;
   project_id: string;
-  worktree_path?: string | null;
+  workflow_id?: string | null;
   task_id: string;
   agent_id: string;
   summary: string;
@@ -23,6 +23,7 @@ interface Approval {
 interface WorkflowRun {
   workflow_id: string;
   project_id: string;
+  worktree_path?: string | null;
   status: string;
   tasks: { task_id?: string; description?: string; assigned_agent?: string }[];
   execution_results: { task_id?: string; assigned_agent?: string; status?: string; error?: string }[];
@@ -31,7 +32,7 @@ interface WorkflowRun {
   errors: string[];
 }
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = "/api";
 
 async function responseError(response: Response): Promise<string> {
   try {
@@ -54,6 +55,7 @@ function App() {
   const [workflowLoading, setWorkflowLoading] = useState(false);
   const [workflowError, setWorkflowError] = useState("");
   const [workflowRun, setWorkflowRun] = useState<WorkflowRun | null>(null);
+  const [workflowDiff, setWorkflowDiff] = useState("");
 
   const loadApprovals = useCallback(async () => {
     try {
@@ -127,7 +129,10 @@ function App() {
 
   async function applyApproval() {
     if (!selectedApproval || selectedApproval.status !== "approved") return;
-    if (!window.confirm(`Apply ${selectedApproval.changes.length} proposed file change(s) to ${selectedApproval.project_id}?`)) return;
+    const destination = selectedApproval.workflow_id
+      ? `workflow ${selectedApproval.workflow_id}'s isolated branch`
+      : `project ${selectedApproval.project_id}`;
+    if (!window.confirm(`Apply ${selectedApproval.changes.length} proposed file change(s) to ${destination}?`)) return;
     setActionLoading(true);
     setActionError("");
     try {
@@ -142,11 +147,25 @@ function App() {
     }
   }
 
+  async function loadWorkflowDiff(workflowId: string) {
+    setWorkflowError("");
+    setWorkflowDiff("");
+    try {
+      const response = await fetch(`${API_URL}/workflows/${workflowId}/diff`);
+      if (!response.ok) throw new Error(await responseError(response));
+      const payload: { diff: string } = await response.json();
+      setWorkflowDiff(payload.diff || "No approved changes are present on this branch yet.");
+    } catch (cause) {
+      setWorkflowError(cause instanceof Error ? cause.message : "Could not load workflow changes.");
+    }
+  }
+
   async function submitWorkflow(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setWorkflowLoading(true);
     setWorkflowError("");
     setWorkflowRun(null);
+    setWorkflowDiff("");
     try {
       const response = await fetch(`${API_URL}/workflows`, {
         method: "POST",
@@ -221,6 +240,7 @@ function App() {
             <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-medium text-white">Workflow {workflowRun.status.replaceAll("_", " ")}</p><code className="text-xs text-slate-500">{workflowRun.workflow_id}</code></div>
             <p className="text-xs text-slate-500 mt-1">Project: {workflowRun.project_id} · {workflowRun.tasks.length} planned task(s)</p>
             {workflowRun.worktree_path && <p className="text-xs text-slate-500 mt-1">Isolated worktree: <code>{workflowRun.worktree_path}</code></p>}
+            {workflowRun.worktree_path && <div className="mt-3"><button type="button" onClick={() => void loadWorkflowDiff(workflowRun.workflow_id)} className="rounded-lg border border-violet-500/40 px-3 py-2 text-xs text-violet-300">Review approved branch changes</button>{workflowDiff && <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-black/30 p-4 text-xs text-slate-300 whitespace-pre-wrap">{workflowDiff}</pre>}</div>}
             {workflowRun.execution_results.length > 0 && <div className="space-y-2 mt-4">{workflowRun.execution_results.map((item, index) => <div key={`${item.task_id ?? "task"}-${index}`} className="flex flex-wrap justify-between gap-2 border-t border-white/5 pt-2 text-sm"><span className="text-slate-300">{item.task_id} · {item.assigned_agent}</span><span className={item.status === "completed" ? "text-emerald-400" : "text-yellow-400"}>{item.status}{item.error ? `: ${item.error}` : ""}</span></div>)}</div>}
             {workflowRun.approval_ids.length > 0 && <p className="text-sm text-violet-300 mt-4">{workflowRun.approval_ids.length} proposal(s) added to the approval queue below.</p>}
             {workflowRun.events.length > 0 && <ul className="text-xs text-slate-500 space-y-1 mt-4">{workflowRun.events.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>}
@@ -256,7 +276,7 @@ function App() {
             <h3 className="text-lg font-semibold text-white">Review proposal</h3>
             {!selectedApproval ? <p className="text-sm text-slate-500 mt-5">Select an approval to inspect its proposed changes.</p> : <>
               <div className="flex justify-between gap-4 mt-5"><p className="font-medium text-white">{selectedApproval.summary}</p><span className={`text-xs capitalize ${statusColor}`}>{selectedApproval.status}</span></div>
-              <p className="text-xs text-slate-500 mt-2">{selectedApproval.project_id} · {selectedApproval.task_id} · {selectedApproval.agent_id}</p>
+              <p className="text-xs text-slate-500 mt-2">{selectedApproval.project_id} · {selectedApproval.task_id} · {selectedApproval.agent_id}{selectedApproval.workflow_id ? ` · workflow ${selectedApproval.workflow_id}` : ""}</p>
               <div className="space-y-4 mt-5">{selectedApproval.changes.map((change) => (
                 <article key={change.path} className="border border-white/10 rounded-lg overflow-hidden">
                   <div className="flex justify-between gap-3 bg-white/[0.03] px-4 py-3"><code className="text-sm text-slate-200 break-all">{change.path}</code><span className="text-xs uppercase text-violet-300 shrink-0">{change.operation}</span></div>

@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from forge.core.workspace import ProjectWorkspace
+
 
 class GitWorktreeError(ValueError):
     """Raised when a workflow cannot safely use a Git worktree."""
@@ -72,3 +74,72 @@ class GitWorktreeManager:
             cwd=source,
         )
         return destination
+
+    def resolve(
+        self,
+        project_id: str,
+        workflow_id: str,
+        recorded_path: str | Path | None = None,
+    ) -> Path:
+        """Resolve a persisted run path and confirm it is its expected worktree."""
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", project_id):
+            raise GitWorktreeError("Invalid project ID for worktree.")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", workflow_id):
+            raise GitWorktreeError("Invalid workflow ID for worktree.")
+
+        expected = (self.worktrees_root / project_id / workflow_id).resolve()
+        if not expected.is_relative_to(self.worktrees_root):
+            raise GitWorktreeError("Workflow worktree destination escapes its root.")
+        try:
+            target = (
+                Path(recorded_path).resolve(strict=True)
+                if recorded_path
+                else expected
+            )
+        except OSError as error:
+            raise GitWorktreeError("Workflow worktree is unavailable.") from error
+        if target != expected or not target.is_dir():
+            raise GitWorktreeError("Workflow worktree path is invalid.")
+        top_level = Path(
+            self._git("rev-parse", "--show-toplevel", cwd=target)
+        ).resolve()
+        if top_level != target:
+            raise GitWorktreeError("Workflow path is not the expected Git worktree.")
+        branch = self._git("branch", "--show-current", cwd=target)
+        if branch != f"forge/workflow-{workflow_id}":
+            raise GitWorktreeError("Workflow worktree is on an unexpected branch.")
+        return target
+
+    def workspace(
+        self,
+        project_id: str,
+        workflow_id: str,
+        recorded_path: str | Path | None = None,
+    ) -> ProjectWorkspace:
+        root = self.resolve(project_id, workflow_id, recorded_path)
+        return ProjectWorkspace(
+            projects_root=root.parent,
+            project_id=project_id,
+            workspace_path=root,
+        )
+
+    def diff(
+        self,
+        project_id: str,
+        workflow_id: str,
+        recorded_path: str | Path | None = None,
+    ) -> str:
+        root = self.resolve(project_id, workflow_id, recorded_path)
+        return self._git("diff", "--no-ext-diff", "--no-color", "HEAD", "--", cwd=root)
+
+    def include_in_diff(
+        self,
+        project_id: str,
+        workflow_id: str,
+        paths: list[str],
+        recorded_path: str | Path | None = None,
+    ) -> None:
+        """Make newly created approved files visible in `git diff` without staging content."""
+        root = self.resolve(project_id, workflow_id, recorded_path)
+        if paths:
+            self._git("add", "--intent-to-add", "--", *paths, cwd=root)

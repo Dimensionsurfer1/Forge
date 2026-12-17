@@ -25,6 +25,7 @@ class ApprovalRequest(BaseModel):
 
     approval_id: str
     project_id: str
+    workflow_id: str | None = None
     task_id: str
     agent_id: str
     summary: str
@@ -64,12 +65,23 @@ class ApprovalStore:
                     applied_at TEXT
                 )
             """)
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(forge_approvals)"
+                )
+            }
+            if "workflow_id" not in columns:
+                connection.execute(
+                    "ALTER TABLE forge_approvals ADD COLUMN workflow_id TEXT"
+                )
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> ApprovalRequest:
         return ApprovalRequest(
             approval_id=row["approval_id"],
             project_id=row["project_id"],
+            workflow_id=row["workflow_id"],
             task_id=row["task_id"],
             agent_id=row["agent_id"],
             summary=row["summary"],
@@ -87,6 +99,7 @@ class ApprovalStore:
         agent_id: str,
         summary: str,
         changes: list[dict],
+        workflow_id: str | None = None,
     ) -> ApprovalRequest:
         if not all(
             isinstance(value, str) and value.strip()
@@ -110,6 +123,7 @@ class ApprovalStore:
         request = ApprovalRequest(
             approval_id=str(uuid.uuid4()),
             project_id=project_id,
+            workflow_id=workflow_id,
             task_id=task_id,
             agent_id=agent_id,
             summary=summary,
@@ -123,9 +137,9 @@ class ApprovalStore:
                 """
                 INSERT INTO forge_approvals (
                     approval_id, project_id, task_id, agent_id,
-                    summary, changes_json, status, created_at
+                    summary, changes_json, status, created_at, workflow_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     request.approval_id,
@@ -139,6 +153,7 @@ class ApprovalStore:
                     ]),
                     request.status,
                     request.created_at,
+                    request.workflow_id,
                 ),
             )
 

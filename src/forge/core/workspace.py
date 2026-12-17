@@ -35,6 +35,7 @@ class ProjectWorkspace:
         projects_root: PathInput,
         project_id: str,
         max_file_size: int = 1_000_000,
+        workspace_path: PathInput | None = None,
     ):
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", project_id):
             raise WorkspaceError("Invalid project ID.")
@@ -47,7 +48,11 @@ class ProjectWorkspace:
         if not self.projects_root.is_dir():
             raise WorkspaceError("Projects root must be a directory.")
 
-        self.root = self.projects_root / project_id
+        self.root = (
+            Path(workspace_path)
+            if workspace_path is not None
+            else self.projects_root / project_id
+        )
 
         if self.root.is_symlink():
             raise WorkspaceError("Project directory cannot be a symlink.")

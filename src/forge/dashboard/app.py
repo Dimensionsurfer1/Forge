@@ -156,6 +156,23 @@ def create_app(
             raise HTTPException(404, "Workflow run not found.")
         return run
 
+    @app.get("/workflows/{workflow_id}/diff")
+    def get_workflow_diff(workflow_id: str):
+        run = active_workflow_store.get(workflow_id)
+        if run is None:
+            raise HTTPException(404, "Workflow run not found.")
+        if worktree_manager is None or run.worktree_path is None:
+            raise HTTPException(409, "This workflow has no Git worktree.")
+        try:
+            return {
+                "workflow_id": workflow_id,
+                "diff": worktree_manager.diff(
+                    run.project_id, workflow_id, run.worktree_path
+                ),
+            }
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.get("/approvals", response_model=list[ApprovalRequest])
     def list_approvals(project_id: str | None = Query(default=None)):
         return approval_store.list_pending(project_id)
@@ -191,6 +208,34 @@ def create_app(
             raise HTTPException(404, "Approval request not found.")
 
         try:
+            if request.workflow_id:
+                run = active_workflow_store.get(request.workflow_id)
+                if run is None or run.project_id != request.project_id:
+                    raise ValueError("Approval workflow could not be verified.")
+                if worktree_manager is None or run.worktree_path is None:
+                    raise ValueError("Approval workflow has no available worktree.")
+                workspace = worktree_manager.workspace(
+                    request.project_id,
+                    request.workflow_id,
+                    run.worktree_path,
+                )
+                applied = approval_store.apply_approved(approval_id, workspace)
+                worktree_manager.include_in_diff(
+                    request.project_id,
+                    request.workflow_id,
+                    [change.path for change in request.changes],
+                    run.worktree_path,
+                )
+                active_workflow_store.update(
+                    run.workflow_id,
+                    run.status,
+                    events=[
+                        *run.events,
+                        f"Applied approved proposal {approval_id} to the workflow worktree.",
+                    ],
+                )
+                return applied
+
             workspace = workspace_resolver(request.project_id)
             return approval_store.apply_approved(approval_id, workspace)
         except ValueError as exc:
