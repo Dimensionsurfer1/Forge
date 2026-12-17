@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
+import uuid
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
@@ -16,9 +17,37 @@ class ApprovalDecision(BaseModel):
     decision: Literal["approved", "rejected"]
 
 
+class WorkflowSubmission(BaseModel):
+    project_id: str
+    task_request: str
+
+
+def _run_workflow(workflow, body: WorkflowSubmission) -> dict:
+    from forge.core.state import create_workflow_state
+
+    workflow_id = str(uuid.uuid4())
+    state = create_workflow_state(
+        project_id=body.project_id,
+        workflow_id=workflow_id,
+        task_request=body.task_request,
+    )
+    result = workflow.invoke(state)
+    return {
+        "workflow_id": workflow_id,
+        "project_id": body.project_id,
+        "status": result.get("status", "unknown"),
+        "tasks": result.get("tasks", []),
+        "execution_results": result.get("execution_results", []),
+        "approval_ids": result.get("approval_ids", []),
+        "events": result.get("events", []),
+        "errors": result.get("errors", []),
+    }
+
+
 def create_app(
     approval_store: ApprovalStore,
     workspace_resolver: Callable[[str], ProjectWorkspace],
+    workflow=None,
 ) -> FastAPI:
     app = FastAPI(
         title="Forge API",
@@ -37,6 +66,18 @@ def create_app(
     @app.get("/health")
     def health():
         return {"status": "ok"}
+
+    @app.post("/workflows", status_code=200)
+    def submit_workflow(body: WorkflowSubmission):
+        if workflow is None:
+            raise HTTPException(503, "Workflow execution is not configured.")
+        if not body.project_id.strip() or not body.task_request.strip():
+            raise HTTPException(422, "Project ID and task request are required.")
+        try:
+            workspace_resolver(body.project_id)
+            return _run_workflow(workflow, body)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/approvals", response_model=list[ApprovalRequest])
     def list_approvals(project_id: str | None = Query(default=None)):
@@ -90,10 +131,17 @@ def create_configured_app() -> FastAPI:
     approval_store = ApprovalStore(storage["database"])
     projects_root = Path(storage["projects"])
 
+    from forge.orchestrator.workflow import build_workflow
+
+    workflow = build_workflow(
+        projects_root=projects_root,
+        approval_store=approval_store,
+    )
+
     def resolve_workspace(project_id: str) -> ProjectWorkspace:
         return ProjectWorkspace(
             projects_root=projects_root,
             project_id=project_id,
         )
 
-    return create_app(approval_store, resolve_workspace)
+    return create_app(approval_store, resolve_workspace, workflow)
